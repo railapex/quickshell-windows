@@ -71,9 +71,10 @@ public:
 
 	static ProxyWindowBase* forObject(QObject* obj);
 
-	// Sets a window's input mask in place of QWindow::setMask, which on Windows also clips what
-	// the window draws. Set by the Windows module.
-	static inline void (*applyInputMask)(QWindow* window, const QRegion& mask) = nullptr;
+	// Sets a window's input mask, null for none, in place of QWindow::setMask, which on Windows also
+	// clips what the window draws, and of Qt::WindowTransparentForInput, which raises the window.
+	// Set by the Windows module.
+	static inline void (*applyInputMask)(QWindow* window, const QRegion* mask) = nullptr;
 
 	ProxyWindowBase(ProxyWindowBase&) = delete;
 	ProxyWindowBase(ProxyWindowBase&&) = delete;

@@ -9,7 +9,6 @@
 #include <qbytearray.h>
 #include <qcoreapplication.h>
 #include <qlist.h>
-#include <qnamespace.h>
 #include <qobject.h>
 #include <qpoint.h>
 #include <qpointer.h>
@@ -24,9 +23,9 @@ namespace {
 
 struct MaskedWindow {
 	QPointer<QWindow> window;
-	// Logical pixels, relative to the window.
+	// Logical pixels, relative to the window. Empty if nothing in the window takes input.
 	QRegion mask;
-	// Transparent to input, because the pointer is outside the mask.
+	// Transparent to input, because the pointer is outside the mask or the mask is empty.
 	bool passing = false;
 };
 
@@ -77,7 +76,7 @@ QTimer& pointerPoll() {
 
 			auto stillPassing = false;
 			for (auto& entry: masked()) {
-				if (!entry.passing) continue;
+				if (!entry.passing || entry.mask.isEmpty()) continue;
 				// Back in the mask, or off the window where its style doesn't matter.
 				if (!outsideMask(entry, point)) setPassing(entry, false);
 				else stillPassing = true;
@@ -105,13 +104,25 @@ void setPassing(MaskedWindow& entry, bool passing) {
 	auto updated = passing ? style | WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT;
 	if (updated != style) SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
 
-	if (passing) pointerPoll().start();
+	if (passing && !entry.mask.isEmpty()) pointerPoll().start();
 }
 
 class HitTestFilter: public QAbstractNativeEventFilter {
 public:
 	bool nativeEventFilter(const QByteArray& /*eventType*/, void* message, qintptr* result) override {
 		auto* msg = static_cast<MSG*>(message);
+
+		// Qt writes the whole style whenever a window flag changes.
+		if (msg->message == WM_STYLECHANGING && static_cast<int>(msg->wParam) == GWL_EXSTYLE) {
+			for (auto& entry: masked()) {
+				if (!entry.passing || hwndOf(entry.window) != msg->hwnd) continue;
+				auto* styles = reinterpret_cast<STYLESTRUCT*>(msg->lParam); // NOLINT
+				styles->styleNew |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
+			}
+
+			return false;
+		}
+
 		if (msg->message != WM_NCHITTEST) return false;
 
 		for (auto& entry: masked()) {
@@ -132,7 +143,7 @@ public:
 
 } // namespace
 
-void applyInputMask(QWindow* window, const QRegion& mask) {
+void applyInputMask(QWindow* window, const QRegion* mask) {
 	static auto* filter = [] {
 		auto* filter = new HitTestFilter(); // NOLINT
 		QCoreApplication::instance()->installNativeEventFilter(filter);
@@ -151,14 +162,9 @@ void applyInputMask(QWindow* window, const QRegion& mask) {
 		if (e.window == window) entry = &e;
 	}
 
-	if (mask.isEmpty()) {
+	if (!mask) {
 		if (!entry) return;
-
-		// Qt's own flag makes a window with an empty mask transparent, and owns the style then.
-		if (entry->passing && !window->flags().testFlag(Qt::WindowTransparentForInput)) {
-			setPassing(*entry, false);
-		}
-
+		if (entry->passing) setPassing(*entry, false);
 		list.removeIf([&](const MaskedWindow& e) { return e.window == window; });
 		return;
 	}
@@ -168,8 +174,14 @@ void applyInputMask(QWindow* window, const QRegion& mask) {
 		entry = &list.last();
 	}
 
-	entry->mask = mask;
-	if (auto* hwnd = hwndOf(window)) ensureLayered(hwnd);
+	auto wasEmpty = entry->mask.isEmpty();
+	entry->mask = *mask;
+
+	// Not Qt::WindowTransparentForInput: Qt raises an always on top window when any of its flags
+	// change, which put the bar over the full-screen window it had to make way for.
+	if (mask->isEmpty()) setPassing(*entry, true);
+	else if (entry->passing && wasEmpty) setPassing(*entry, false);
+	else if (auto* hwnd = hwndOf(window)) ensureLayered(hwnd);
 }
 
 } // namespace qs::windows

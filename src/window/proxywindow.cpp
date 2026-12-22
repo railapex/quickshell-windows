@@ -663,9 +663,15 @@ void ProxyWindowBase::onPolished() {
 			mask = this->mMask->applyTo(QRect(0, 0, this->width(), this->height()));
 		}
 
-		this->window->setFlag(Qt::WindowTransparentForInput, this->mMask != nullptr && mask.isEmpty());
-		if (ProxyWindowBase::applyInputMask) ProxyWindowBase::applyInputMask(this->window, mask);
-		else this->window->setMask(mask);
+		if (ProxyWindowBase::applyInputMask) {
+			ProxyWindowBase::applyInputMask(this->window, this->mMask != nullptr ? &mask : nullptr);
+		} else {
+			this->window->setFlag(
+			    Qt::WindowTransparentForInput,
+			    this->mMask != nullptr && mask.isEmpty()
+			);
+			this->window->setMask(mask);
+		}
 
 		this->pendingPolish.inputMask = false;
 	}
