@@ -1,5 +1,6 @@
 #pragma once
 
+#include <qelapsedtimer.h>
 #include <qnamespace.h>
 #include <qobject.h>
 #include <qpointer.h>
@@ -9,6 +10,7 @@
 #include <qrect.h>
 #include <qscreen.h>
 #include <qtclasshelpermacros.h>
+#include <qtimer.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
 
@@ -85,6 +87,9 @@ public:
 
 	// Called by the native event filter for AppBar notifications.
 	void onAppBarPositionChanged();
+	// Registers the AppBar again if its space turns out not to be reserved, which was seen while
+	// Windows was still starting.
+	void checkAppBarLater() { this->appBarCheck.start(); }
 	void onFullscreenAppChanged(bool fullscreen);
 
 	static void installNativeEventFilter();
@@ -110,6 +115,8 @@ private:
 	// exclusion edge moved to where the shell placed the AppBar.
 	QRect reserveAppBar(QRect screenGeometry, Qt::Edge edge, qint32 exclusiveZone);
 	void removeAppBar();
+	void checkAppBar();
+	void renewAppBar();
 
 	QPointer<QScreen> mTrackedScreen = nullptr;
 	WinPanelEventFilter eventFilter;
@@ -120,6 +127,9 @@ private:
 	Qt::Edge lastAppBarEdge = static_cast<Qt::Edge>(0);
 	bool fullscreenAppActive = false;
 	bool dimensionsUpdateQueued = false;
+	QTimer appBarCheck;
+	QElapsedTimer lastAppBarRenewal;
+	quint8 appBarRenewals = 0;
 	// The window that had the foreground before becoming focusable took it.
 	quintptr focusReturnHwnd = 0;
 

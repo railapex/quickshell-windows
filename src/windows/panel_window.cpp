@@ -16,6 +16,7 @@
 #include <qrect.h>
 #include <qscreen.h>
 #include <qsize.h>
+#include <qtimer.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
 #include <qwindow.h>
@@ -77,6 +78,25 @@ QRect fromNativeRect(const RECT& rect, QScreen* screen) {
 	return QRect(topLeft, QSize(bottomRight.x() - topLeft.x(), bottomRight.y() - topLeft.y()));
 }
 
+// Whether the monitor's work area leaves out the rect at its edge.
+bool isReserved(const QRect& rect, Qt::Edge edge) {
+	auto center = rect.center();
+	MONITORINFO info {};
+	info.cbSize = sizeof(info);
+	auto point = POINT {.x = center.x(), .y = center.y()};
+	auto* monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+	if (!GetMonitorInfoW(monitor, &info)) return true;
+
+	switch (edge) {
+	case Qt::LeftEdge: return info.rcWork.left > rect.right();
+	case Qt::RightEdge: return info.rcWork.right <= rect.left();
+	case Qt::TopEdge: return info.rcWork.top > rect.bottom();
+	case Qt::BottomEdge: return info.rcWork.bottom <= rect.top();
+	}
+
+	return true;
+}
+
 UINT appBarEdge(Qt::Edge edge) {
 	switch (edge) {
 	case Qt::LeftEdge: return ABE_LEFT;
@@ -107,7 +127,9 @@ public:
 		auto* panel = registeredAppBars().value(msg->hwnd);
 		if (panel == nullptr) return false;
 
-		if (msg->message == appBarCallbackMessage()) {
+		if (msg->message == WM_SETTINGCHANGE && msg->wParam == SPI_SETWORKAREA) {
+			panel->checkAppBarLater();
+		} else if (msg->message == appBarCallbackMessage()) {
 			switch (msg->wParam) {
 			case ABN_POSCHANGED: panel->onAppBarPositionChanged(); break;
 			case ABN_FULLSCREENAPP: panel->onFullscreenAppChanged(msg->lParam != 0); break;
@@ -173,6 +195,11 @@ WinPanelWindow::WinPanelWindow(QObject* parent): ProxyWindowBase(parent) {
 	    this,
 	    &WinPanelWindow::removeAppBar
 	);
+
+	// Explorer updates the work area in its own time.
+	this->appBarCheck.setSingleShot(true);
+	this->appBarCheck.setInterval(1000);
+	QObject::connect(&this->appBarCheck, &QTimer::timeout, this, &WinPanelWindow::checkAppBar);
 
 	this->bcExclusiveZone.setBinding([this]() -> qint32 {
 		switch (this->bExclusionMode.value()) {
@@ -453,6 +480,7 @@ QRect WinPanelWindow::reserveAppBar(QRect screenGeometry, Qt::Edge edge, qint32 
 		SHAppBarMessage(ABM_SETPOS, &data);
 		this->lastAppBarRect = reserved;
 		this->lastAppBarEdge = edge;
+		this->checkAppBarLater();
 	}
 
 	auto logicalReserved = fromNativeRect(data.rc, screen);
@@ -467,8 +495,34 @@ QRect WinPanelWindow::reserveAppBar(QRect screenGeometry, Qt::Edge edge, qint32 
 	return screenGeometry;
 }
 
+void WinPanelWindow::checkAppBar() {
+	if (this->appBarHwnd != 0 && isReserved(this->lastAppBarRect, this->lastAppBarEdge)) return;
+
+	// Something else may want the space back every time.
+	if (this->lastAppBarRenewal.isValid() && this->lastAppBarRenewal.hasExpired(60000)) {
+		this->appBarRenewals = 0;
+	}
+
+	if (this->appBarRenewals == 5) return;
+	this->appBarRenewals++;
+	this->lastAppBarRenewal.start();
+
+	qCDebug(logPanel) << "Lost the space reserved for" << this;
+	this->renewAppBar();
+}
+
+void WinPanelWindow::renewAppBar() {
+	this->removeAppBar();
+	this->appBarFailedHwnd = 0;
+	this->updateDimensions();
+
+	// It could be registered before, so this failure may pass, as while Explorer is starting again.
+	if (this->appBarFailedHwnd != 0) this->checkAppBarLater();
+}
+
 void WinPanelWindow::removeAppBar() {
 	if (this->appBarHwnd == 0) return;
+	this->appBarCheck.stop();
 
 	auto* hwnd = reinterpret_cast<HWND>(this->appBarHwnd); // NOLINT
 
