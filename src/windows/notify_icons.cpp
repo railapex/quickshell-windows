@@ -204,6 +204,7 @@ public:
 	LRESULT forward(UINT msg, WPARAM wParam, LPARAM lParam);
 	LRESULT forwardAppBar(WPARAM wParam, const COPYDATASTRUCT* data);
 	void checkPosition();
+	void mirrorTaskband() const;
 	void takeOver();
 	void yieldToExplorer();
 	void raise();
@@ -408,8 +409,23 @@ LRESULT NotifyIconServicePrivate::forwardAppBar(WPARAM wParam, const COPYDATASTR
 	return result;
 }
 
+// ITaskbarList looks for this property on the first tray window that it finds, and fails without it,
+// so no program could show its progress on the taskbar. Explorer sets it some time after it has made
+// its own window.
+void NotifyIconServicePrivate::mirrorTaskband() const {
+	constexpr const auto* name = L"TaskbandHWND";
+	auto* taskband = this->explorer ? GetPropW(this->explorer, name) : nullptr;
+	if (taskband == GetPropW(this->hwnd, name)) return;
+
+	if (taskband) SetPropW(this->hwnd, name, taskband);
+	else RemovePropW(this->hwnd, name);
+}
+
 void NotifyIconServicePrivate::checkPosition() {
-	if (!this->findExplorer()) {
+	auto* explorer = this->findExplorer();
+	this->mirrorTaskband();
+
+	if (!explorer) {
 		if (!this->yielded) this->yieldToExplorer();
 		this->explorerFoundAt = 0;
 		return;
@@ -429,6 +445,8 @@ void NotifyIconServicePrivate::takeOver() {
 	qCDebug(logNotifyIcons) << "Taking over the tray window from Explorer";
 	this->yielded = false;
 	this->raise();
+	// Before programs hear of the new taskbar and ask for it.
+	this->mirrorTaskband();
 	this->broadcastTaskbarCreated();
 }
 
