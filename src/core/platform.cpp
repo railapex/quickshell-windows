@@ -211,6 +211,17 @@ QString defaultRuntimeDir() {
 	return QDir(base).filePath("quickshell/run");
 }
 
+QString localSocketName(const QString& path) {
+	const auto pipes = QStringLiteral(R"(\\.\pipe\)");
+	if (path.startsWith(pipes)) return path;
+
+	// Opening a pipe forgives the doubled separator /run/x makes behind the prefix, but waiting for a
+	// busy one doesn't: QLocalSocket would block for 5 seconds however soon it is free.
+	auto name = QDir::cleanPath(path);
+	while (name.startsWith('/')) name.remove(0, 1);
+	return QDir::toNativeSeparators(name);
+}
+
 bool sendSignal(qint64 pid, int signal) {
 	// SIGINT, SIGKILL, SIGTERM
 	if (signal != 2 && signal != 9 && signal != 15) {
@@ -414,6 +425,8 @@ bool createDirLink(const QString& target, const QString& link) {
 void removeDirLink(const QString& link) { QFile::remove(link); }
 
 QString defaultRuntimeDir() { return QString("/run/user/%1").arg(getuid()); }
+
+QString localSocketName(const QString& path) { return path; }
 
 bool sendSignal(qint64 pid, int signal) {
 	return kill(static_cast<pid_t>(pid), signal) == 0; // NOLINT

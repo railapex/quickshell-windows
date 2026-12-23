@@ -12,6 +12,7 @@
 #include <qtmetamacros.h>
 
 #include "../core/logcat.hpp"
+#include "../core/platform.hpp"
 #include "datastream.hpp"
 
 QS_LOGGING_CATEGORY(logSocket, "quickshell.io.socket", QtWarningMsg);
@@ -100,7 +101,7 @@ QIODevice* Socket::ioDevice() const { return this->socket; }
 void Socket::connectPathSocket() {
 	if (!this->mPath.isEmpty()) {
 		auto* socket = new QLocalSocket();
-		socket->setServerName(this->mPath);
+		socket->setServerName(qs::platform::localSocketName(this->mPath));
 		this->setSocket(socket);
 		this->socket->connectToServer(QIODevice::ReadWrite);
 	}
@@ -183,7 +184,7 @@ void SocketServer::enableServer() {
 		qCWarning(logSocket) << "Deleted existing file at" << this->mPath << "to create socket";
 	}
 
-	if (!this->server->listen(this->mPath)) {
+	if (!this->server->listen(qs::platform::localSocketName(this->mPath))) {
 		qCWarning(logSocket) << "Could not start socket server at" << this->mPath;
 		this->disableServer();
 	}

@@ -41,6 +41,10 @@ void removeDirLink(const QString& link);
 /// used when XDG_RUNTIME_DIR is not set.
 QString defaultRuntimeDir();
 
+/// The name to give QLocalSocket and QLocalServer for the socket at `path`. Named pipes on
+/// Windows, which take most of a path as it is, but not all of it.
+QString localSocketName(const QString& path);
+
 /// Sends a POSIX style signal to a process. On Windows only termination signals
 /// (SIGINT, SIGKILL, SIGTERM) are supported, and all of them terminate the process.
 bool sendSignal(qint64 pid, int signal);
