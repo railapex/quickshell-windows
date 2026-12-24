@@ -13,7 +13,9 @@ jobs:
       # Use cachix action over detsys for testing with act.
       # - uses: cachix/install-nix-action@v27
       - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/magic-nix-cache-action@main
+      # Pinned: main (since #227, 2026-12-09) exports a variable whose name holds
+      # the cache address, which nix-develop below cannot re-export.
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
         with:
           use-flakehub: false
       - uses: nicknovitski/nix-develop@v1
