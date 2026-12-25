@@ -204,6 +204,7 @@ public:
 	LRESULT forward(UINT msg, WPARAM wParam, LPARAM lParam);
 	LRESULT forwardAppBar(WPARAM wParam, const COPYDATASTRUCT* data);
 	void checkPosition();
+	bool mirrorTaskband() const;
 	void takeOver();
 	void yieldToExplorer();
 	void raise();
@@ -233,7 +234,7 @@ void NotifyIconServicePrivate::run() {
 	RegisterClassW(&wc);
 
 	this->hwnd = CreateWindowExW(
-	    WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+	    WS_EX_TOOLWINDOW,
 	    L"Shell_TrayWnd",
 	    nullptr,
 	    WS_POPUP,
@@ -257,7 +258,7 @@ void NotifyIconServicePrivate::run() {
 	ChangeWindowMessageFilterEx(this->hwnd, this->taskbarCreated, MSGFLT_ALLOW, nullptr);
 
 	SetTimer(this->hwnd, TIMER_ID, TIMER_MS, nullptr);
-	if (this->findExplorer()) this->takeOver();
+	if (this->findExplorer() && this->mirrorTaskband()) this->takeOver();
 	else this->yieldToExplorer();
 
 	MSG msg;
@@ -287,7 +288,9 @@ LRESULT NotifyIconServicePrivate::handleMessage(UINT msg, WPARAM wParam, LPARAM 
 		// and taking over from them would broadcast back forever.
 		auto* previous = this->explorer;
 		this->explorer = nullptr;
-		if (this->findExplorer() && (this->yielded || this->explorer != previous)) this->takeOver();
+		this->findExplorer();
+		auto ready = this->mirrorTaskband();
+		if (this->explorer && (this->yielded ? ready : this->explorer != previous)) this->takeOver();
 		return 0;
 	}
 
@@ -408,8 +411,26 @@ LRESULT NotifyIconServicePrivate::forwardAppBar(WPARAM wParam, const COPYDATASTR
 	return result;
 }
 
+// ITaskbarList looks for this property on the first tray window that it finds, and fails without
+// it, so no program could show its progress on the taskbar. Explorer sets it some time after it has
+// made its own window. Returns whether it has.
+bool NotifyIconServicePrivate::mirrorTaskband() const {
+	constexpr const auto* name = L"TaskbandHWND";
+	auto* taskband = this->explorer ? GetPropW(this->explorer, name) : nullptr;
+
+	if (taskband != GetPropW(this->hwnd, name)) {
+		if (taskband) SetPropW(this->hwnd, name, taskband);
+		else RemovePropW(this->hwnd, name);
+	}
+
+	return taskband != nullptr;
+}
+
 void NotifyIconServicePrivate::checkPosition() {
-	if (!this->findExplorer()) {
+	auto* explorer = this->findExplorer();
+	this->mirrorTaskband();
+
+	if (!explorer) {
 		if (!this->yielded) this->yieldToExplorer();
 		this->explorerFoundAt = 0;
 		return;
