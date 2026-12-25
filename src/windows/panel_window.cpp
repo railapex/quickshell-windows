@@ -113,6 +113,16 @@ public:
 			case ABN_FULLSCREENAPP: panel->onFullscreenAppChanged(msg->lParam != 0); break;
 			default: break;
 			}
+		} else if (msg->message == WM_WINDOWPOSCHANGING) {
+			// Qt puts a window that stays on top back at the top whenever one of its flags changes,
+			// also when the panel has stepped back for a fullscreen app. That move updates the frame
+			// too, which tells it from a program that raises the panel.
+			auto* pos = reinterpret_cast<WINDOWPOS*>(msg->lParam); // NOLINT
+			// Windows can hand on HWND_TOPMOST as HWND_TOP.
+			auto raises = pos->hwndInsertAfter == HWND_TOPMOST || pos->hwndInsertAfter == HWND_TOP;
+			if (panel->isBehindFullscreenApp() && raises && (pos->flags & SWP_FRAMECHANGED) != 0) {
+				pos->flags |= SWP_NOZORDER;
+			}
 		} else if (msg->message == WM_ACTIVATE || msg->message == WM_WINDOWPOSCHANGED) {
 			// Required by the AppBar protocol so the shell can keep its z-order bookkeeping.
 			APPBARDATA data {};
@@ -315,6 +325,7 @@ void WinPanelWindow::onAppBarPositionChanged() {
 void WinPanelWindow::onFullscreenAppChanged(bool fullscreen) {
 	if (fullscreen == this->fullscreenAppActive) return;
 	this->fullscreenAppActive = fullscreen;
+	this->behindFullscreenApp = fullscreen;
 
 	if (this->window == nullptr || !this->bAboveWindows) return;
 
@@ -479,6 +490,7 @@ void WinPanelWindow::removeAppBar() {
 
 	registeredAppBars().remove(hwnd);
 	this->appBarHwnd = 0;
+	this->behindFullscreenApp = false; // The shell no longer tells when the app closes.
 	this->lastAppBarRect = QRect();
 	this->lastAppBarEdge = static_cast<Qt::Edge>(0);
 	qCDebug(logPanel) << "Removed AppBar for" << this;
@@ -494,6 +506,9 @@ void WinPanelWindow::updateAboveWindows() {
 
 void WinPanelWindow::updateFocusable() {
 	if (this->window == nullptr) return;
+
+	// A panel that asks for the keyboard comes to the front, also of a fullscreen app.
+	if (this->bFocusable) this->behindFullscreenApp = false;
 	this->window->setFlag(Qt::WindowDoesNotAcceptFocus, !this->bFocusable);
 
 	if (!this->window->isVisible() || this->window->handle() == nullptr) return;

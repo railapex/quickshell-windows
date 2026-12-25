@@ -86,6 +86,7 @@ public:
 	// Called by the native event filter for AppBar notifications.
 	void onAppBarPositionChanged();
 	void onFullscreenAppChanged(bool fullscreen);
+	[[nodiscard]] bool isBehindFullscreenApp() const { return this->behindFullscreenApp; }
 
 	static void installNativeEventFilter();
 
@@ -119,6 +120,7 @@ private:
 	QRect lastAppBarRect;
 	Qt::Edge lastAppBarEdge = static_cast<Qt::Edge>(0);
 	bool fullscreenAppActive = false;
+	bool behindFullscreenApp = false;
 	bool dimensionsUpdateQueued = false;
 	// The window that had the foreground before becoming focusable took it.
 	quintptr focusReturnHwnd = 0;
