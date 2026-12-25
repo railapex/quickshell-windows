@@ -84,6 +84,8 @@ public:
 	void setFocusable(bool focusable) { this->bFocusable = focusable; }
 
 	// Called by the native event filter for AppBar notifications.
+	void onTaskbarCreated();
+	[[nodiscard]] bool isAppBarRegistered() const { return this->appBarRegistered; }
 	void onAppBarPositionChanged();
 	void onFullscreenAppChanged(bool fullscreen);
 
@@ -115,7 +117,7 @@ private:
 	WinPanelEventFilter eventFilter;
 
 	quintptr appBarHwnd = 0;
-	quintptr appBarFailedHwnd = 0;
+	bool appBarRegistered = false;
 	QRect lastAppBarRect;
 	Qt::Edge lastAppBarEdge = static_cast<Qt::Edge>(0);
 	bool fullscreenAppActive = false;

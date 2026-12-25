@@ -39,6 +39,20 @@ UINT appBarCallbackMessage() {
 	return message;
 }
 
+UINT taskbarCreatedMessage() {
+	static const UINT message = RegisterWindowMessageW(L"TaskbarCreated");
+	return message;
+}
+
+// Fails without Explorer, and if Explorer already has the AppBar.
+bool registerAppBar(HWND hwnd) {
+	APPBARDATA data {};
+	data.cbSize = sizeof(data);
+	data.hWnd = hwnd;
+	data.uCallbackMessage = appBarCallbackMessage();
+	return SHAppBarMessage(ABM_NEW, &data) != 0;
+}
+
 QHash<HWND, WinPanelWindow*>& registeredAppBars() {
 	static QHash<HWND, WinPanelWindow*> appBars; // NOLINT
 	return appBars;
@@ -106,6 +120,9 @@ public:
 		auto* msg = static_cast<MSG*>(message);
 		auto* panel = registeredAppBars().value(msg->hwnd);
 		if (panel == nullptr) return false;
+
+		if (msg->message == taskbarCreatedMessage()) panel->onTaskbarCreated();
+		if (!panel->isAppBarRegistered()) return false;
 
 		if (msg->message == appBarCallbackMessage()) {
 			switch (msg->wParam) {
@@ -312,6 +329,24 @@ void WinPanelWindow::onAppBarPositionChanged() {
 	);
 }
 
+void WinPanelWindow::onTaskbarCreated() {
+	// Deferred like the update above.
+	QMetaObject::invokeMethod(
+	    this,
+	    [this]() {
+		    // Explorer forgets its AppBars when it restarts. Trays announce a taskbar too, ours
+		    // included, and then it still has this one.
+		    auto* hwnd = reinterpret_cast<HWND>(this->appBarHwnd); // NOLINT
+		    if (hwnd == nullptr || !registerAppBar(hwnd)) return;
+
+		    this->appBarRegistered = true;
+		    this->lastAppBarRect = QRect();
+		    this->updateDimensions();
+	    },
+	    Qt::QueuedConnection
+	);
+}
+
 void WinPanelWindow::onFullscreenAppChanged(bool fullscreen) {
 	if (fullscreen == this->fullscreenAppActive) return;
 	this->fullscreenAppActive = fullscreen;
@@ -405,28 +440,25 @@ QRect WinPanelWindow::reserveAppBar(QRect screenGeometry, Qt::Edge edge, qint32 
 
 	if (this->appBarHwnd != reinterpret_cast<quintptr>(hwnd)) {
 		this->removeAppBar();
+		this->appBarHwnd = reinterpret_cast<quintptr>(hwnd);
+		registeredAppBars().insert(hwnd, this);
 
-		// Registration failing is not transient, don't retry (and warn) on every update.
-		if (this->appBarFailedHwnd == reinterpret_cast<quintptr>(hwnd)) return screenGeometry;
+		// Without this, UIPI drops it while running as administrator.
+		ChangeWindowMessageFilterEx(hwnd, taskbarCreatedMessage(), MSGFLT_ALLOW, nullptr);
 
-		APPBARDATA data {};
-		data.cbSize = sizeof(data);
-		data.hWnd = hwnd;
-		data.uCallbackMessage = appBarCallbackMessage();
-
-		if (!SHAppBarMessage(ABM_NEW, &data)) {
+		this->appBarRegistered = registerAppBar(hwnd);
+		if (this->appBarRegistered) {
+			qCDebug(logPanel) << "Registered AppBar for" << this;
+		} else {
 			qCWarning(logPanel).nospace()
 			    << "Failed to register AppBar for " << this << " (error " << GetLastError()
 			    << "), the panel will not reserve screen space. This happens when another program "
 			       "running as administrator manages the taskbar.";
-			this->appBarFailedHwnd = reinterpret_cast<quintptr>(hwnd);
-			return screenGeometry;
 		}
-
-		this->appBarHwnd = reinterpret_cast<quintptr>(hwnd);
-		registeredAppBars().insert(hwnd, this);
-		qCDebug(logPanel) << "Registered AppBar for" << this;
 	}
+
+	// Don't retry (and warn) on every update. A new taskbar gets another try.
+	if (!this->appBarRegistered) return screenGeometry;
 
 	auto thickness = static_cast<LONG>(qRound(exclusiveZone * screen->devicePixelRatio()));
 
@@ -475,7 +507,8 @@ void WinPanelWindow::removeAppBar() {
 	APPBARDATA data {};
 	data.cbSize = sizeof(data);
 	data.hWnd = hwnd;
-	SHAppBarMessage(ABM_REMOVE, &data);
+	if (this->appBarRegistered) SHAppBarMessage(ABM_REMOVE, &data);
+	this->appBarRegistered = false;
 
 	registeredAppBars().remove(hwnd);
 	this->appBarHwnd = 0;
